@@ -3,11 +3,11 @@ name: Run Telegram Mirror Script
 on:
   workflow_dispatch:   # Allows manual triggering
   # You can also add push or schedule triggers, for example:
-  # push:
-  #   branches: [main]
+  push:
+    branches: [main]
 
 env:
-  PYTHON_VERSION: '3.x'  # Specify your Python version
+  PYTHON_VERSION: '3.10.12'  # Specify your Python version
 
 jobs:
   run-script:
