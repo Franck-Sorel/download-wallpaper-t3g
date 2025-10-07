@@ -1,18 +1,19 @@
+---
 name: Run Telegram Mirror Script
 
 on:
-  workflow_dispatch: # Allows manual triggering
+  workflow_dispatch: false  # Allows manual triggering
   # You can also add push or schedule triggers, for example:
   # push:
-  #   branches: [ main ]
+  #   branches: [main]
 
 env:
-  PYTHON_VERSION: '3.10.12' # Specify your Python version
+  PYTHON_VERSION: '3.x'  # Specify your Python version
 
 jobs:
   run-script:
     runs-on: ubuntu-latest
-    timeout-minutes: 300 # 5 hours total for the job:cite[4]
+    timeout-minutes: 300  # 5 hours total for the job
 
     steps:
       - name: Checkout repository
@@ -29,11 +30,12 @@ jobs:
           pip install telethon python-dotenv
 
       - name: Run Telegram Mirror Script
-        run: python3 telegram_mirror.py &
+        run: |
+          python3 telegram_mirror.py &
           BACKGROUND_PID=$!
-          sleep 300m # 5 hours in minutes
+          sleep 300m  # 5 hours in minutes
           kill $BACKGROUND_PID
-        working-directory: ./downloads # If your script is in the 'downloads' folder
+        working-directory: ./downloads  # If script is in downloads folder
 
       - name: Upload updated files as artifact
         uses: actions/upload-artifact@v4
