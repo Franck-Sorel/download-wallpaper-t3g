@@ -34,7 +34,6 @@ jobs:
           BACKGROUND_PID=$!
           sleep 300m  # 5 hours in minutes
           kill $BACKGROUND_PID
-        working-directory: ./downloads  # If script is in downloads folder
 
       - name: Upload updated files as artifact
         uses: actions/upload-artifact@v4
