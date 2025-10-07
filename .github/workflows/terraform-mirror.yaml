@@ -17,7 +17,18 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
+      - name: Create .env file from secrets
+        uses: SpicyPizza/create-envfile@v2.0
+        with:
+          envkey_API_ID: ${{ secrets.API_ID }}
+          envkey_API_HASH: ${{ secrets.API_HASH }}
+          envkey_CHANNEL_USERNAME: ${{ secrets.CHANNEL_USERNAME }}
+          envkey_DOWNLOAD_PATH: ./downloads
+          envkey_DESTINATION_CHAT: ${{ secrets.DESTINATION_CHAT }}
+          envkey_SOURCE_CHANNEL: ${{ secrets.SOURCE_CHANNEL }}
+          envkey_SYNC_INTERVAL: 30
+          envkey_HASHTAG_CHANNEL: ${{ secrets.HASHTAG_CHANNEL }}
+          file_name: .env
       - name: Set up Python
         uses: actions/setup-python@v4
         with:
