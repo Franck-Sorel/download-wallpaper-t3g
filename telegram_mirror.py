@@ -1,11 +1,11 @@
 import os
+import re
 import json
 import asyncio
-from telethon import TelegramClient
+from telethon import TelegramClient, events
 from telethon.errors import FloodWaitError
 from dotenv import load_dotenv
 
-# --- Load configuration ---
 load_dotenv()
 
 api_id = int(os.getenv("API_ID"))
@@ -13,119 +13,99 @@ api_hash = os.getenv("API_HASH")
 source_channel = os.getenv("SOURCE_CHANNEL")
 destination_chat = os.getenv("DESTINATION_CHAT")
 download_path = os.getenv("DOWNLOAD_PATH", "./downloads")
-sync_interval = int(os.getenv("SYNC_INTERVAL", 300))  # default 5 min
+hashtag_name = os.getenv("HASHTAG_CHANNEL", "#my_channel")
+sync_interval = int(os.getenv("SYNC_INTERVAL", "30"))
 
 photo_dir = os.path.join(download_path, "photos")
 video_dir = os.path.join(download_path, "videos")
 os.makedirs(photo_dir, exist_ok=True)
 os.makedirs(video_dir, exist_ok=True)
+db_file = os.path.join(download_path, "uploaded.json")
 
-db_download = os.path.join(download_path, "downloaded.json")
-db_upload = os.path.join(download_path, "uploaded.json")
-
-# --- Init client ---
 client = TelegramClient("session", api_id, api_hash)
 
-def load_json(path):
-    if os.path.exists(path):
-        with open(path, "r") as f:
+def load_uploaded():
+    if os.path.exists(db_file):
+        with open(db_file, "r") as f:
             return set(json.load(f))
     return set()
 
-def save_json(path, data):
-    with open(path, "w") as f:
-        json.dump(list(data), f, indent=2)
+def save_uploaded(uploaded):
+    with open(db_file, "w") as f:
+        json.dump(list(uploaded), f, indent=2)
 
-async def download_new_media(downloaded):
-    """Download new media from source channel."""
-    new_files = []
+uploaded = load_uploaded()
+queue = asyncio.Queue()
+
+# --- Text sanitizer ---
+def sanitize_caption(text: str | None) -> str:
+    if not text:
+        return ""
+    # Replace @something with #my_channel_name
+    return re.sub(r"@\w+", hashtag_name, text)
+
+async def downloader():
+    print(f"📥 Watching {source_channel} for new posts...")
     async for message in client.iter_messages(source_channel, reverse=True):
-        msg_id = message.id
-        if msg_id in downloaded:
+        if not message.media:
+            continue
+        if message.id in uploaded:
+            continue
+
+        # Determine type
+        folder = photo_dir if message.photo else video_dir
+        file_path = os.path.join(folder, f"{message.id}.jpg" if message.photo else f"{message.id}.mp4")
+
+        if os.path.exists(file_path):
+            uploaded.add(message.id)
             continue
 
         try:
-            if message.photo:
-                path = await message.download_media(photo_dir)
-                print(f"📸 Downloaded photo → {path}")
-                downloaded.add(msg_id)
-                new_files.append(path)
-
-            elif message.video:
-                path = await message.download_media(video_dir)
-                print(f"🎬 Downloaded video → {path}")
-                downloaded.add(msg_id)
-                new_files.append(path)
-
-            elif message.document:
-                mime = message.document.mime_type or ""
-                name = message.document.attributes[0].file_name if message.document.attributes else ""
-                ext = os.path.splitext(name)[1].lower()
-
-                if any(x in mime for x in ["video", "mp4"]) or ext in [".mp4", ".mkv", ".mov", ".avi"]:
-                    path = await message.download_media(video_dir)
-                    print(f"📦 Downloaded document video → {path}")
-                    downloaded.add(msg_id)
-                    new_files.append(path)
-
-        except FloodWaitError as e:
-            print(f"⏳ Flood wait: sleeping {e.seconds}s")
-            await asyncio.sleep(e.seconds)
+            await message.download_media(file=file_path)
+            await queue.put((file_path, sanitize_caption(message.text)))
+            print(f"⬇️  Downloaded: {file_path}")
         except Exception as e:
-            print(f"⚠️ Error downloading message {msg_id}: {e}")
+            print(f"⚠️ Download error: {e}")
 
-    if new_files:
-        save_json(db_download, downloaded)
-    return new_files
+    # Keep listening for new messages
+    @client.on(events.NewMessage(chats=source_channel))
+    async def handler(event):
+        msg = event.message
+        if not msg.media:
+            return
+        folder = photo_dir if msg.photo else video_dir
+        file_path = os.path.join(folder, f"{msg.id}.jpg" if msg.photo else f"{msg.id}.mp4")
+        await msg.download_media(file=file_path)
+        await queue.put((file_path, sanitize_caption(msg.text)))
+        print(f"📩 New post: {file_path}")
 
-async def upload_files(files, uploaded):
-    """Upload new files to destination chat."""
-    count = 0
-    for path in files:
-        if path in uploaded or not os.path.isfile(path):
+async def uploader():
+    print(f"📤 Ready to upload to {destination_chat}")
+    while True:
+        file_path, caption = await queue.get()
+        if file_path in uploaded:
+            queue.task_done()
             continue
         try:
-            print(f"📤 Uploading: {path}")
-            await client.send_file(destination_chat, path)
-            uploaded.add(path)
-            count += 1
-
-            # Save progress every few uploads
-            if count % 5 == 0:
-                save_json(db_upload, uploaded)
-
+            await client.send_file(destination_chat, file_path, caption=caption)
+            uploaded.add(file_path)
+            save_uploaded(uploaded)
+            print(f"✅ Uploaded: {file_path}")
         except FloodWaitError as e:
-            print(f"⏳ Flood wait during upload: sleeping {e.seconds}s")
+            print(f"⏳ FloodWait: sleeping {e.seconds}s")
             await asyncio.sleep(e.seconds)
+            await queue.put((file_path, caption))  # retry
         except Exception as e:
-            print(f"⚠️ Error uploading {path}: {e}")
-
-    if count:
-        save_json(db_upload, uploaded)
-    return count
-
-async def mirror_once(downloaded, uploaded):
-    """One full sync cycle."""
-    print("🔁 Checking for new media...")
-    new_files = await download_new_media(downloaded)
-    if not new_files:
-        print("✅ No new files found.")
-        return 0
-    uploaded_count = await upload_files(new_files, uploaded)
-    print(f"✅ Uploaded {uploaded_count}/{len(new_files)} new files.")
-    return uploaded_count
+            print(f"⚠️ Upload error: {e}")
+        finally:
+            queue.task_done()
 
 async def main():
-    downloaded = load_json(db_download)
-    uploaded = load_json(db_upload)
-    print(f"🚀 Mirror started! Source: {source_channel} → Destination: {destination_chat}")
+    await client.start()
+    asyncio.create_task(downloader())
+    asyncio.create_task(uploader())
 
     while True:
-        try:
-            await mirror_once(downloaded, uploaded)
-        except Exception as e:
-            print(f"❌ Unexpected error: {e}")
-        print(f"⏳ Waiting {sync_interval}s before next sync...\n")
         await asyncio.sleep(sync_interval)
 
 if __name__ == "__main__":
