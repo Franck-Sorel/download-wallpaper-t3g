@@ -12,7 +12,7 @@ env:
 jobs:
   run-script:
     runs-on: ubuntu-latest
-    timeout-minutes: 300  # 5 hours total for the job
+    timeout-minutes: 360  # 5 hours + 1 minute total for the job
 
     steps:
       - name: Checkout repository
