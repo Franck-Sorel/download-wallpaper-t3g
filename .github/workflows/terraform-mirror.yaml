@@ -12,7 +12,7 @@ env:
 jobs:
   run-script:
     runs-on: ubuntu-latest
-    timeout-minutes: 360  # 5 hours + 1 minute total for the job
+    timeout-minutes: 1  # 1 minute timeout for the job
 
     steps:
       - name: Checkout repository
@@ -57,3 +57,19 @@ jobs:
           name: script-output
           path: downloads/
           retention-days: 7
+
+      - name: Commit and push changes (if any)
+        if: success()
+        run: |
+          # Configure git with the workflow's user
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+
+          # Check if there are any changes in the downloads directory
+          git add downloads/
+
+          # Commit the changes if they exist, using --allow-empty in case of no changes
+          git diff-index --quiet HEAD || git commit -m "Update downloaded file state (uploaded.json)"
+
+          # Push the changes back to the repository
+          git push
