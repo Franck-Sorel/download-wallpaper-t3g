@@ -1,0 +1,75 @@
+name: Run Telegram Mirror Script
+
+on:
+  workflow_dispatch:   # Allows manual triggering
+  # You can also add push or schedule triggers, for example:
+  push:
+    branches: [main]
+
+env:
+  PYTHON_VERSION: '3.10.12'  # Specify your Python version
+
+jobs:
+  run-script:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1  # 1 minute timeout for the job
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Create .env file from secrets
+        uses: SpicyPizza/create-envfile@v2.0
+        with:
+          envkey_API_ID: ${{ secrets.API_ID }}
+          envkey_API_HASH: ${{ secrets.API_HASH }}
+          envkey_CHANNEL_USERNAME: ${{ secrets.CHANNEL_USERNAME }}
+          envkey_DOWNLOAD_PATH: ./downloads
+          envkey_DESTINATION_CHAT: ${{ secrets.DESTINATION_CHAT }}
+          envkey_SOURCE_CHANNEL: ${{ secrets.SOURCE_CHANNEL }}
+          envkey_SYNC_INTERVAL: 30
+          envkey_HASHTAG_CHANNEL: ${{ secrets.HASHTAG_CHANNEL }}
+          file_name: .env
+          
+      - name: Create session file
+        run: |
+          echo '${{ secrets.TELEGRAM_SESSION }}' | base64 -d > session.session
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install telethon python-dotenv
+
+      - name: Run Telegram Mirror Script
+        run: |
+          python3 telegram_mirror.py &
+          BACKGROUND_PID=$!
+          sleep 300m  # 5 hours in minutes
+          kill $BACKGROUND_PID
+
+      - name: Upload updated files as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: script-output
+          path: downloads/
+          retention-days: 7
+
+      - name: Commit and push changes (if any)
+        if: success()
+        run: |
+          # Configure git with the workflow's user
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+
+          # Check if there are any changes in the downloads directory
+          git add downloads/
+
+          # Commit the changes if they exist, using --allow-empty in case of no changes
+          git diff-index --quiet HEAD || git commit -m "Update downloaded file state (uploaded.json)"
+
+          # Push the changes back to the repository
+          git push
